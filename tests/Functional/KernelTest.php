@@ -47,6 +47,21 @@ class KernelTest extends KernelTestCase
         $this->assertSame($container->get('propel.other_connection'), $consumer->otherConnection);
     }
 
+    public function testConnectionsStayOpenAcrossKernelBoots()
+    {
+        $connection = static::getContainer()->get('propel.connection');
+        $connection->exec('CREATE TABLE kept_connection (title VARCHAR(255))');
+        $connection->exec("INSERT INTO kept_connection (title) VALUES ('Dune')");
+
+        self::ensureKernelShutdown();
+        self::bootKernel();
+
+        $this->assertSame($connection, static::getContainer()->get('propel.connection'));
+        $this->assertSame('Dune', static::getContainer()->get('propel.connection')->query('SELECT title FROM kept_connection')->fetchColumn());
+
+        $connection->exec('DROP TABLE kept_connection');
+    }
+
     public function testResetWithoutDatabaseMaps()
     {
         // no loader script registered a database map for this kernel

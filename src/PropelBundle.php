@@ -12,15 +12,18 @@ namespace Propel\Bundle\PropelBundle;
 
 use Exception;
 use Propel\Bundle\PropelBundle\DependencyInjection\Security\UserProvider\PropelFactory;
+use Propel\Runtime\Connection\ConnectionManagerInterface;
 use Propel\Runtime\Connection\ConnectionManagerPrimaryReplica;
 use Propel\Runtime\Connection\ConnectionManagerSingle;
 use Propel\Runtime\Propel;
+use Propel\Runtime\ServiceContainer\StandardServiceContainer;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpKernel\Bundle\Bundle;
 use function array_merge;
 use function dirname;
 use function file_exists;
+use function in_array;
 use function is_readable;
 use function key;
 
@@ -31,6 +34,13 @@ use function key;
  */
 class PropelBundle extends Bundle
 {
+    /**
+     * The connection managers the bundle registered, by connection name, with the configuration they were built from.
+     *
+     * @var array<string, array{configuration: array<mixed>, manager: \Propel\Runtime\Connection\ConnectionManagerInterface}>
+     */
+    private static array $connectionManagers = [];
+
     /**
      * @return string
      */
@@ -88,35 +98,73 @@ class PropelBundle extends Bundle
         $serviceContainer->setDefaultDatasource($defaultConnection);
 
         foreach ($config['database']['connections'] as $name => $connection) {
-            if (!empty($connection['slaves'])) {
-                $manager = new ConnectionManagerPrimaryReplica($name);
-
-                // configure the master (write) connection
-                $manager->setWriteConfiguration($connection);
-
-                // configure the slave (read) connections
-                $slaveConnections = [];
-                foreach ($connection['slaves'] as $slave) {
-                    $slaveConnections[] = array_merge($connection, [
-                        'dsn' => $slave['dsn'],
-                        'slaves' => null,
-                    ]);
-                }
-
-                $manager->setReadConfiguration($slaveConnections);
-            } else {
-                $manager = new ConnectionManagerSingle($name);
-                $manager->setConfiguration($connection);
-            }
-
             $serviceContainer->setAdapterClass($name, $connection['adapter']);
-            $serviceContainer->setConnectionManager($manager);
+
+            // replacing a manager closes its connections, so an unchanged one is kept across kernel boots
+            if (!self::isRegistered($serviceContainer, $name, $connection)) {
+                $manager = self::createConnectionManager($name, $connection);
+                $serviceContainer->setConnectionManager($manager);
+                self::$connectionManagers[$name] = ['configuration' => $connection, 'manager' => $manager];
+            }
 
             // load database maps
             if (file_exists($config['paths']['loaderScriptDir'] . '/loadDatabase.php') && is_readable($config['paths']['loaderScriptDir'] . '/loadDatabase.php')) {
                 require_once($config['paths']['loaderScriptDir'] . '/loadDatabase.php');
             }
         }
+    }
+
+    /**
+     * Whether the service container holds the manager the bundle built from this configuration.
+     *
+     * @param \Propel\Runtime\ServiceContainer\StandardServiceContainer $serviceContainer
+     * @param string $name
+     * @param array<mixed> $connection
+     *
+     * @return bool
+     */
+    private static function isRegistered(StandardServiceContainer $serviceContainer, string $name, array $connection): bool
+    {
+        $registered = self::$connectionManagers[$name] ?? null;
+
+        return $registered !== null
+            && $registered['configuration'] === $connection
+            && $serviceContainer->hasConnectionManager($name)
+            && $serviceContainer->getConnectionManager($name) === $registered['manager'];
+    }
+
+    /**
+     * @param string $name
+     * @param array<mixed> $connection
+     *
+     * @return \Propel\Runtime\Connection\ConnectionManagerInterface
+     */
+    private static function createConnectionManager(string $name, array $connection): ConnectionManagerInterface
+    {
+        if (!empty($connection['slaves'])) {
+            $manager = new ConnectionManagerPrimaryReplica($name);
+
+            // configure the master (write) connection
+            $manager->setWriteConfiguration($connection);
+
+            // configure the slave (read) connections
+            $slaveConnections = [];
+            foreach ($connection['slaves'] as $slave) {
+                $slaveConnections[] = array_merge($connection, [
+                    'dsn' => $slave['dsn'],
+                    'slaves' => null,
+                ]);
+            }
+
+            $manager->setReadConfiguration($slaveConnections);
+
+            return $manager;
+        }
+
+        $manager = new ConnectionManagerSingle($name);
+        $manager->setConfiguration($connection);
+
+        return $manager;
     }
 
     /**
@@ -129,13 +177,14 @@ class PropelBundle extends Bundle
         $serviceContainer->setLogger('defaultLogger', $this->container->get('propel.logger'));
 
         foreach ($serviceContainer->getConnectionManagers() as $manager) {
-            /** @var \Propel\Runtime\Connection\ConnectionWrapper $connection */
-            $connection = $manager->getReadConnection($serviceContainer->getAdapter($manager->getName()));
-            $connection->setLogMethods(array_merge($connection->getLogMethods(), ['prepare']));
+            $adapter = $serviceContainer->getAdapter($manager->getName());
 
             /** @var \Propel\Runtime\Connection\ConnectionWrapper $connection */
-            $connection = $manager->getWriteConnection($serviceContainer->getAdapter($manager->getName()));
-            $connection->setLogMethods(array_merge($connection->getLogMethods(), ['prepare']));
+            foreach ([$manager->getReadConnection($adapter), $manager->getWriteConnection($adapter)] as $connection) {
+                if (!in_array('prepare', $connection->getLogMethods(), true)) {
+                    $connection->setLogMethods(array_merge($connection->getLogMethods(), ['prepare']));
+                }
+            }
         }
     }
 

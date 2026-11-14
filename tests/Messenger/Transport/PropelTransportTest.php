@@ -35,6 +35,11 @@ class PropelTransportTest extends KernelTestCase
 
     protected function setUp(): void
     {
+        // the kernel keeps unchanged connections open, closing the default one empties its in-memory database
+        $serviceContainer = Propel::getServiceContainer();
+        if ($serviceContainer->hasConnectionManager('default')) {
+            $serviceContainer->getConnectionManager('default')->closeConnections();
+        }
         self::bootKernel();
 
         // a timezone with DST, to show that the stored timestamps do not depend on it

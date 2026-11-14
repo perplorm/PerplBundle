@@ -213,6 +213,131 @@ class PropelBundleTest extends TestCase
         $this->assertTrue(in_array('prepare', $con2->getReadConnection()->getLogMethods()));
     }
 
+    public function testUnchangedConnectionManagerIsKeptAcrossBoots(): void
+    {
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $serviceContainer = Propel::getServiceContainer();
+        $configuration = $this->singleConnectionConfiguration();
+
+        $this->initPropelBundle($configuration);
+        $manager = $serviceContainer->getConnectionManager('mysource');
+        $connection = $manager->getWriteConnection(new SqliteAdapter());
+
+        $this->initPropelBundle($configuration);
+        $this->assertSame($manager, $serviceContainer->getConnectionManager('mysource'));
+        $this->assertSame($connection, $manager->getWriteConnection(new SqliteAdapter()), 'The connection stays open.');
+
+        $configuration['database']['connections']['mysource']['user'] = 'other';
+        $this->initPropelBundle($configuration);
+        $this->assertNotSame($manager, $serviceContainer->getConnectionManager('mysource'), 'A changed configuration gets a new manager.');
+    }
+
+    public function testPrimaryReplicaConnectionManagerIsKeptAcrossBoots(): void
+    {
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $serviceContainer = Propel::getServiceContainer();
+        $configuration = $this->primaryReplicaConfiguration();
+
+        $this->initPropelBundle($configuration);
+        $manager = $serviceContainer->getConnectionManager('mysource');
+        $writeConnection = $manager->getWriteConnection(new SqliteAdapter());
+        $readConnection = $manager->getReadConnection(new SqliteAdapter());
+
+        $this->initPropelBundle($configuration);
+        $this->assertInstanceOf(ConnectionManagerPrimaryReplica::class, $manager);
+        $this->assertSame($manager, $serviceContainer->getConnectionManager('mysource'));
+        $this->assertSame($writeConnection, $manager->getWriteConnection(new SqliteAdapter()));
+        $this->assertSame($readConnection, $manager->getReadConnection(new SqliteAdapter()));
+    }
+
+    public function testReplacedServiceContainerGetsANewConnectionManager(): void
+    {
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $configuration = $this->singleConnectionConfiguration();
+
+        $this->initPropelBundle($configuration);
+        $manager = Propel::getServiceContainer()->getConnectionManager('mysource');
+
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $this->initPropelBundle($configuration);
+
+        $this->assertNotSame($manager, Propel::getServiceContainer()->getConnectionManager('mysource'));
+    }
+
+    public function testConnectionManagerRegisteredElsewhereIsReplaced(): void
+    {
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $serviceContainer = Propel::getServiceContainer();
+        $configuration = $this->singleConnectionConfiguration();
+
+        $this->initPropelBundle($configuration);
+        $manager = $serviceContainer->getConnectionManager('mysource');
+
+        $otherManager = new ConnectionManagerSingle('mysource');
+        $serviceContainer->setConnectionManager($otherManager);
+        $this->initPropelBundle($configuration);
+
+        $this->assertNotSame($manager, $serviceContainer->getConnectionManager('mysource'));
+        $this->assertNotSame($otherManager, $serviceContainer->getConnectionManager('mysource'));
+    }
+
+    public function testConfigureLoggingAddsThePrepareLogMethodOnce(): void
+    {
+        Propel::setServiceContainer(new StandardServiceContainer());
+        $serviceContainer = Propel::getServiceContainer();
+        $configuration = $this->primaryReplicaConfiguration();
+        $configuration['database']['connections']['mysource2'] = ['dsn' => 'sqlite::memory:', 'adapter' => 'sqlite'];
+
+        $this->initPropelBundle($configuration, new PropelLogger());
+        $managers = $serviceContainer->getConnectionManagers();
+        $this->initPropelBundle($configuration, new PropelLogger());
+
+        $this->assertSame($managers, $serviceContainer->getConnectionManagers());
+        foreach ($managers as $manager) {
+            foreach ([$manager->getReadConnection(), $manager->getWriteConnection()] as $connection) {
+                $this->assertSame(1, array_count_values($connection->getLogMethods())['prepare'] ?? 0);
+            }
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function singleConnectionConfiguration(): array
+    {
+        return [
+            'paths' => ['loaderScriptDir' => 'not_exists'],
+            'database' => [
+                'connections' => [
+                    'mysource' => ['dsn' => 'sqlite::memory:', 'adapter' => 'sqlite'],
+                ],
+            ],
+            'runtime' => ['defaultConnection' => 'mysource'],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function primaryReplicaConfiguration(): array
+    {
+        return [
+            'paths' => ['loaderScriptDir' => 'not_exists'],
+            'database' => [
+                'connections' => [
+                    'mysource' => [
+                        'dsn' => 'sqlite::memory:',
+                        'adapter' => 'sqlite',
+                        'slaves' => [
+                            ['dsn' => 'sqlite::memory:'],
+                        ],
+                    ],
+                ],
+            ],
+            'runtime' => ['defaultConnection' => 'mysource'],
+        ];
+    }
+
     /**
      * initialize PropelBundle with given configuration
      * @param array $configuration propel configuration parameters

@@ -3,6 +3,10 @@ Changelog
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org): minor releases add features and deprecations, major releases remove them.
 
+## Unreleased
+
+* Keep the connections open when the kernel reboots in the same process, as in tests and between `KernelBrowser` requests, unless their configuration changed. A `sqlite::memory:` database keeps its contents, and an open transaction, session variables and temporary tables carry over to the next kernel.
+
 ## 1.0.0-RC7 (2026-11-04)
 
 * The `propel:*` commands no longer fail when a connection sets `ATTR_TIMEOUT` among its `options`.

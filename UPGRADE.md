@@ -20,7 +20,7 @@ Keep requiring Propel2 from its `master` branch, or switch to Perpl (see below).
 
 * The bundle class `Propel\Bundle\PropelBundle\PropelBundle` and the `Propel\Bundle\PropelBundle\` namespace.
 * The `propel` configuration tree.
-* The connection setup when the bundle boots, the `propel.logger` service and its `propel` Monolog channel.
+* The connection setup when the bundle first boots, the `propel.logger` service and its `propel` Monolog channel.
 * The services `propel.schema_locator`, `propel.logger`, `propel.data_collector`, `propel.twig.extension.syntax`, `form.type_guesser.propel`, `propel.form.type.model`, `propel.dumper.yaml`, `propel.loader.yaml`, `propel.loader.xml` and `propel.security.user.provider`, and their `*.class` parameters.
 * The `propel:*` console commands, and the `@Propel` Twig namespace.
 * Autowiring `SchemaLocator`, `PropelLogger`, `YamlDataDumper`, `YamlDataLoader` and `XmlDataLoader` by type. They now resolve to the shared services listed above; the bundle no longer registers every one of its classes as a service.
@@ -30,6 +30,7 @@ Keep requiring Propel2 from its `master` branch, or switch to Perpl (see below).
 
 * The SensioFrameworkExtraBundle ParamConverter (`propel.converter.propel.orm`) is replaced by a controller argument value resolver, as SensioFrameworkExtraBundle does not support Symfony 7. Mark the arguments to resolve with `#[MapModel]`; arguments with `propel_converter` route options are still resolved too. The resolver ignores all other arguments, so value resolvers of your own keep working.
 * `PropelUserProvider::supportsClass()` also accepts subclasses of the user class.
+* A kernel reboot in the same process, as in tests and between `KernelBrowser` requests, keeps the connections whose configuration is unchanged open, where `propel/propel-bundle` opened new ones on every boot. Tests that relied on an empty `sqlite::memory:` database per kernel boot need to empty it themselves, for example with `Propel::getServiceContainer()->closeConnections()` before booting the kernel. A reboot no longer reconnects a connection that was lost either.
 * The bundle no longer swallows every exception thrown while it boots. An error while configuring the connections now surfaces; when the query logging (`runtime.logging`) cannot open a connection, as before the `propel:*` commands create the database, the bundle boots and logs a warning on the application logger.
 
 ## Deprecated
